@@ -1,108 +1,110 @@
 # notion-lite
 
+[English](README.md) | [日本語](README.ja.md)
+
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 
-**notion-lite** は、Notion の読み取り結果（notion-cli の JSON 出力）を、AI が読むのに軽い表形式へ変換する CLI です。
+**notion-lite** is a CLI that converts Notion read results (the JSON output of notion-cli) into lightweight tables that are cheap for AI to read.
 
 ```mermaid
 flowchart LR
-    A["Notion 公式 MCP<br/>（読み取り）"] --> B["notion-cli<br/>（ヘルパー）"]
-    B --> C["notion-lite<br/>重複除去・列の絞り込み"]
+    A["Official Notion MCP<br/>(reads)"] --> B["notion-cli<br/>(helper)"]
+    B --> C["notion-lite<br/>dedup + column selection"]
     C --> D["TSV / Markdown / JSONL"]
 ```
 
 > [!IMPORTANT]
-> 前提: ここでいう notion-cli は Notion 公式のツールではなく、Notion 公式の MCP サーバーをコマンドラインから呼び出すためのヘルパーです（AI アシスタント「Muse」の環境に同梱された内部用で、一般には配布されていません）。notion-lite の主対象は、その公式 MCP の出力（および REST API のページオブジェクト）です。
+> Note on terminology: the notion-cli referred to here is not an official Notion tool. It is a helper that calls the official Notion MCP server from the command line (an internal tool bundled with the environment of the AI assistant "Muse", and not distributed publicly). notion-lite primarily targets the output of that official MCP (and REST API page objects).
 
-notion-cli の出力は、同じペイロードが最大3重に重複し、ページ取得ではスキーマ説明まで同梱されます。notion-lite はその出力をパイプで受け取り、重複を取り除き、必要な列だけをフラットな TSV / Markdown / JSONL で返します。読み取り専用で、ネットワークアクセスも書き込みもしません。
+The output of notion-cli repeats the same payload up to three times, and page fetches also bundle in schema descriptions. notion-lite takes that output through a pipe, removes the duplication, and returns only the columns you need as flat TSV / Markdown / JSONL. It is read-only: it makes no network requests and writes nothing.
 
-## 何ができるか
+## What it does
 
-- notion-cli の封筒形式（`content` / `result` / `structured_content` の重複）を正規化し、ペイロードを1つだけ取り出す
-- `--fields` で必要な列だけを残し、列の順序も指定できる
-- JSON 文字列化された値や、展開された日付キーを、読める形に復元する
-- Notion REST API のページオブジェクトを、プロパティの型ごとにフラット化する
+- Normalizes the notion-cli envelope format (the duplicated `content` / `result` / `structured_content`) and extracts a single payload
+- Keeps only the columns you need with `--fields`, in the order you specify
+- Restores JSON-stringified values and expanded date keys into readable form
+- Flattens Notion REST API page objects by property type
 
-### 実測：どれくらい軽くなるか
+### Measured results: how much lighter does it get?
 
-在庫管理用 DB・30行を読み取ったときのトークン数（tiktoken 0.14.0、cl100k_base で計測。削減率 = 1 − 出力トークン数 ÷ 比較元トークン数）:
+Token counts when reading an inventory-management DB with 30 rows (measured with tiktoken 0.14.0, cl100k_base. Reduction rate = 1 − output tokens ÷ baseline tokens):
 
-| 形式 | トークン数 |
+| Format | Tokens |
 |---|---:|
-| notion-cli 生出力（全体） | 39,722 |
-| ペイロード単体（structured_content のみ） | 10,822 |
-| notion-lite（全列・TSV） | 3,169（ペイロード比 **−70.7%**／生比 −92.0%） |
-| notion-lite（実用7列に絞った TSV） | **1,088（ペイロード比 −89.9%／生比 −97.3%）** |
+| Raw notion-cli output (whole) | 39,722 |
+| Payload only (structured_content alone) | 10,822 |
+| notion-lite (all columns, TSV) | 3,169 (**−70.7%** vs. payload / −92.0% vs. raw) |
+| notion-lite (TSV narrowed to 7 practical columns) | **1,088 (−89.9% vs. payload / −97.3% vs. raw)** |
 
-ページ取得（fetch・1ページ）でも 8,765 → 195 トークン（生比 **−97.8%**）でした。
+For a page fetch (1 page), it went from 8,765 to 195 tokens (**−97.8%** vs. raw).
 
 > [!NOTE]
-> 内訳の注意: 生出力→ペイロード単体の差（39,722→10,822）は、notion-cli が同じ中身を繰り返す「包み方」への対策で効いた分です。公式 MCP の出力を直接使う環境では、ペイロード比の数字（全列で −70.7%、列を絞ると −89.9%）が目安になります。重さの主因は Notion のデータそのものではなく、重複と同梱メタデータです。
+> A note on the breakdown: the difference between the raw output and the payload alone (39,722 → 10,822) comes from countering notion-cli's "wrapping", which repeats the same content. In an environment that uses the official MCP output directly, the payload-based figures ( −70.7% with all columns, −89.9% when narrowed by column) are the relevant guide. The main cause of the weight is not the Notion data itself, but duplication and bundled metadata.
 
-## インストール
+## Installation
 
-単一ファイルの Python スクリプトです。依存は標準ライブラリのみで、pip でのインストールは要りません。
+It is a single-file Python script. It depends only on the standard library, so no pip install is needed.
 
-1. `notion_lite.py` を任意のフォルダに置く
-2. Python 3.10 以上で実行する
+1. Place `notion_lite.py` in any folder
+2. Run it with Python 3.10 or later
 
 ```bash
 python3 notion_lite.py --help
 ```
 
-## 使い方
+## Usage
 
-### 例1: DB クエリ結果をパイプで受けて、列を絞る
+### Example 1: Pipe in DB query results and narrow the columns
 
 ```bash
 notion-cli call-tool --name notion-query-data-sources --arguments-json '...' \
-  | python3 notion_lite.py --fields タイトル,状態,期限,担当
+  | python3 notion_lite.py --fields Title,Status,Due,Owner
 ```
 
-出力イメージ（TSV）:
+Sample output (TSV):
 
 ```text
-タイトル	状態	期限	担当
-週次レポート	完了	2026-01-05	収納スペース
-買い物メモ	未着手	2026-01-10	
+Title	Status	Due	Owner
+Weekly report	Done	2026-01-05	Storage space
+Shopping memo	Not started	2026-01-10	
 ```
 
-### 例2: ファイルから Markdown 表で、先頭10行だけ
+### Example 2: From a file, as a Markdown table, first 10 rows only
 
 ```bash
 python3 notion_lite.py result.json --format md --limit 10
 ```
 
-### 例3: 長いセルを切り詰めて JSONL で
+### Example 3: Truncate long cells, as JSONL
 
 ```bash
 python3 notion_lite.py result.json --format jsonl --max-chars 100
 ```
 
-入力は標準入力（パイプ）またはファイル引数のどちらでも受け取れます。結果が0行のときは何も出力しません（終了コード 0）。JSON として読めない入力（`<properties>` を含まない非 JSON テキストを含む）には終了コード 2 でエラーを返します。JSON として読めても対応形式でない場合は、空の結果（終了コード 0）になります。
+Input can come from standard input (a pipe) or a file argument. When the result has 0 rows, it outputs nothing (exit code 0). For input that cannot be read as JSON (including non-JSON text without `<properties>`), it returns an error with exit code 2. Input that parses as JSON but is not in a supported format results in an empty result (exit code 0).
 
-## オプション
+## Options
 
-| オプション | 説明 |
+| Option | Description |
 |---|---|
-| `FILE` | 入力 JSON ファイル。省略時は標準入力から読む |
-| `--fields A,B,C` | 残す列と順序をカンマ区切りで指定（無い列は空欄になる） |
-| `--format tsv\|md\|jsonl` | 出力形式。既定は `tsv` |
-| `--max-chars N` | セル文字列が N 文字を超えたら、先頭 N 文字に切り詰めて `…` を付ける（N は0以上の整数） |
-| `--limit N` | 先頭 N 行だけ出力する（N は0以上の整数） |
+| `FILE` | Input JSON file. When omitted, reads from standard input |
+| `--fields A,B,C` | Columns to keep and their order, comma-separated (missing columns become blank) |
+| `--format tsv\|md\|jsonl` | Output format. Defaults to `tsv` |
+| `--max-chars N` | When a cell string exceeds N characters, truncate it to the first N characters and append `…` (N must be an integer ≥ 0) |
+| `--limit N` | Output only the first N rows (N must be an integer ≥ 0) |
 
-## 対応する入力形式（自動判定）
+## Supported input formats (auto-detected)
 
-1. **notion-cli 封筒** — `structured_content` → `result` → `content[0].text` の優先順でペイロードを1つだけ取り出し、重複を捨てる。選択はキーの存在で決まるため、`structured_content` が null の場合はそのまま空の結果になる
-2. **rows / SQL 結果** — `{"results": [...]}`。JSON 文字列化された値（`"[\"収納スペース\"]"`）をパースし、`date:<名前>:start/end` の展開キーを1列に統合し、実値のない `formulaResult://` 参照は空にする
-3. **fetch 形式** — `<properties>` の JSON だけを抽出する。ページ自身の title / url はペイロードの同名フィールドから取る（祖先パスの属性は拾わない）。url はペイロードに無い場合のみ、本文中の `<page>` タグの url 属性から取る
-4. **Notion REST API ページオブジェクト** — `properties` を型ごとにフラット化する（title / rich_text は文字列化、select は名前、date は開始日、relation は id 一覧、rollup / formula は中身の値、など）
+1. **notion-cli envelope** — Extracts a single payload in the priority order `structured_content` → `result` → `content[0].text`, discarding duplicates. Selection is based on key presence, so if `structured_content` is null, the result is empty as-is
+2. **rows / SQL results** — `{"results": [...]}`. Parses JSON-stringified values (e.g. `"[\"Storage space\"]"`), merges expanded `date:<name>:start/end` keys into a single column, and empties `formulaResult://` references that have no actual value
+3. **fetch format** — Extracts only the JSON inside `<properties>`. The page's own title / url are taken from the payload fields of the same name (attributes of ancestor paths are not picked up). The url is taken from the `url` attribute of the `<page>` tag in the body only when it is absent from the payload
+4. **Notion REST API page objects** — Flattens `properties` by type (title / rich_text become strings, select becomes its name, date becomes the start date, relation becomes a list of ids, rollup / formula become their inner values, and so on)
 
-値の軽量化は「人が読んで判別できる」ことを優先します（例: checkbox は ✓ / 空、relation は TSV / Markdown では3件まで表示＋残り件数、JSONL では id 配列を全件出力）。
+Value lightening prioritizes "a human can read and tell what it is" (e.g. a checkbox becomes ✓ / blank; a relation shows up to 3 entries plus the remaining count in TSV / Markdown, and outputs the full id array in JSONL).
 
 <details>
-<summary>テストの実行方法</summary>
+<summary>How to run the tests</summary>
 
 ```bash
 PYTHONPATH=. python3 -m unittest discover -s tests
@@ -110,18 +112,20 @@ PYTHONPATH=. python3 -m unittest discover -s tests
 
 </details>
 
-## 既知の制限
+## Known limitations
 
-- REST の relation / people / files は25件超で API 側が省略する（`has_more`）が、本ツールはその注記を付けていない
-- rows 形式で `date:` で始まる列名は、日付展開キーとして解釈される
-- fetch の本文（プロパティ以外のページコンテンツ本文）は対象外。プロパティだけを軽くする用途に絞っている
-- ページング（`has_more` の続きの自動取得）はしない。入力は1回分の出力が前提
+- For REST relation / people / files, the API itself omits entries beyond 25 (`has_more`), but this tool does not annotate that
+- In rows format, column names starting with `date:` are interpreted as date expansion keys
+- The fetch body (page content other than properties) is out of scope. The tool is focused on lightening properties only
+- No paging (it does not automatically fetch `has_more` continuations). Input is assumed to be a single output
 
-## ファイル構成
+## Files
 
-- `notion_lite.py` — 本体
-- `tests/test_notion_lite.py` — 単体テスト
+- `notion_lite.py` — the tool itself
+- `tests/test_notion_lite.py` — unit tests
+- `README.md` — documentation in English (this file)
+- `README.ja.md` — documentation in Japanese
 
-## ライセンス
+## License
 
-MIT ライセンスです（[LICENSE](LICENSE) を参照）。
+MIT License (see [LICENSE](LICENSE)).
