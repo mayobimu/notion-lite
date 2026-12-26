@@ -37,7 +37,7 @@ Token counts when reading an inventory-management DB with 30 rows (measured with
 | notion-lite (all columns, TSV) | 3,169 (**−70.7%** vs. payload / −92.0% vs. raw) |
 | notion-lite (TSV narrowed to 7 practical columns) | **1,088 (−89.9% vs. payload / −97.3% vs. raw)** |
 
-For a page fetch (1 page), it went from 8,765 to 195 tokens (**−97.8%** vs. raw).
+For a page fetch (1 page, a regular page whose properties are title / url), it went from 14,051 to 49 tokens (**−99.7%** vs. raw).
 
 > [!NOTE]
 > A note on the breakdown: the difference between the raw output and the payload alone (39,722 → 10,822) comes from countering notion-cli's "wrapping", which repeats the same content. In an environment that uses the official MCP output directly, the payload-based figures ( −70.7% with all columns, −89.9% when narrowed by column) are the relevant guide. The main cause of the weight is not the Notion data itself, but duplication and bundled metadata.
